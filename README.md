@@ -1,4 +1,4 @@
-# Agent System v0.3
+# Agent System v0.3.1
 
 Local queue and owner dashboard for the three stlm worktrees. Uses Node 24, Git and built-in SQLite. No package install, API keys or subscription access needed.
 
@@ -9,6 +9,10 @@ From this directory run `node server.mjs`, then open http://127.0.0.1:5390/. Kee
 The default main checkout is the sibling stlm folder. Git locates build/walk and research/route. The existing http://127.0.0.1:5376/ dashboard still serves local previews and screenshot comparisons. Start that separately with `node tools/dashboard/server.mjs` from stlm if offline.
 
 ## Use
+
+For upgrades, restart the dashboard once and refresh the browser. The existing database and task IDs are preserved. Copy the updated **Agent setup** prompt once per session, including previously connected sessions. An idle chat does not reload instructions automatically. The prompt reads the current game rules from main without a branch sync.
+
+Agent cards show queue activity and the time of the latest reported quota when available. **Report & commits** retains the Git recovery summary. Routine task progress appears in the queue, task history and History without sending inbox alerts. Replies and decisions remain visible until read. To check work outside a ticket, agents can post a temporary update that clears on their next claim. [Agent instructions](AGENTS.md) cover reporting, recovery and commit boundaries.
 
 Select **Agent setup** to copy the three short introductions. Give each existing session its prompt once and repeat for fresh sessions. Agents must have local read access to this folder and write access to data/. Approval or a wider workspace may be required by the client. The setup prompts are manual and don't start anything.
 

@@ -6,7 +6,7 @@ const [name, action, ...args] = process.argv.slice(2);
 const actor = match(name, roles.slice(0, 3));
 if (!actor || !action) {
   console.log(
-    'Use node agent.mjs Claude|Gemini|Codex inbox|list|next|claim-next|show|create|claim|reply|block|resume|done|cancel|read. See AGENTS.md.',
+    'Use node agent.mjs Claude|Gemini|Codex inbox|list|next|claim-next|show|create|claim|progress|quota|reply|block|resume|done|cancel|read. See AGENTS.md.',
   );
   process.exitCode = 1;
 } else {
@@ -33,8 +33,11 @@ if (!actor || !action) {
           status: t.status,
           waiting: t.waiting,
           unread: t.unread,
-          last: t.history.at(-1).note,
+          last: (t.lastUnread || t.history.at(-1)).note,
+          progress: t.history.findLast((e) => e.action === 'progress')?.note,
         }));
+    } else if (action === 'quota') {
+      result = q.execute(actor, { action, note: args.join(' ') });
     } else if (action === 'show') {
       result = q.items(actor).find((t) => t.id === identify(id));
       if (!result) throw Error('Unknown ID');

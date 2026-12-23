@@ -43,7 +43,7 @@ async function refresh(force = false) {
     const d = await r.json();
     if (n !== latest) return;
     data = d;
-    const sig = JSON.stringify([d.items, d.agents, d.offline]);
+    const sig = JSON.stringify([d.items, d.agents, d.reports, d.offline]);
     if (sig !== signature || force) {
       render();
       signature = sig;
@@ -177,24 +177,17 @@ function form() {
 }
 $('#new').onclick = form;
 function setup() {
-  dialog('Connect each agent');
+  dialog('Connect each agent · v0.3.1');
   body.append(
     el(
       'p',
       '',
-      'Use this once in each session at its next safe checkpoint. The queue is shared. Only one session should work as each role.',
+      'Paste the matching prompt once per session, including fresh sessions. Let the previous writer stop first. These prompts also upgrade sessions using v0.3.',
     ),
   );
   for (const role of ['Claude', 'Gemini', 'Codex']) {
     const folder = { Claude: 'stlm-worktrees/claude', Gemini: 'stlm-worktrees/gemini', Codex: 'stlm' }[role];
-    const prompt =
-      'In $HOME/' +
-      folder +
-      ', keep your current assignment first. For a fresh session follow git show main:docs/resume.md and inspect your worktree before editing. Read $HOME/agent-system/AGENTS.md and run node "$HOME/agent-system/agent.mjs" ' +
-      role +
-      ' inbox in PowerShell. Use the queue as ' +
-      role +
-      ' at checkpoints. Respond to open requests and claim the next ready task in scope after current work. Keep your Git handoff updated. Never push or add agent co-authors.';
+    const prompt = `Use Agent System v0.3.1 as ${role} in $HOME/${folder}. Read git show main:AGENTS.md and $HOME/agent-system/AGENTS.md now. Follow their reporting rules over any older checkout or batch instructions. For a fresh session also follow git show main:docs/resume.md. Check your worktree and run node "$HOME/agent-system/agent.mjs" ${role} inbox in PowerShell. Keep current assignments first, then claim the next ready in-scope task. Report routine progress and quota in the queue. Commit reviewable work with related tests and docs. Reserve standalone handoffs for session boundaries, serious blockers or recovery. Never push or add agent co-authors.`;
     const row = el('div', 'row');
     row.append(
       el('strong', '', role),
@@ -214,11 +207,46 @@ function setup() {
     el(
       'small',
       '',
-      'The dashboard does not start sessions or spend API credits. If access to the shared folder is blocked, report it and keep using the normal Git handoff.',
+      'The dashboard does not start sessions or spend API credits. If access is blocked, report it and use a consolidated Git handoff.',
     ),
   );
 }
 $('#guide').onclick = setup;
+// Prefer current queue work over the last recovery handoff. Keep the Git evidence available in detail.
+function latestReport(a, tasks) {
+  const active = tasks.find((t) => t.status === 'active');
+  if (active) {
+    const event = active.history.findLast((e) => ['claim', 'progress'].includes(e.action));
+    return {
+      state: 'In progress',
+      time: event.created,
+      title: active.key + ' · ' + active.title,
+      note: event.note || 'Claimed. Waiting for the first progress update.',
+    };
+  }
+  const standalone = data.reports?.find((r) => r.actor === a.name && r.kind === 'progress');
+  const recent = tasks
+    .map((t) => ({
+      t,
+      event: t.history.findLast((e) => e.actor === a.name && ['done', 'block'].includes(e.action)),
+    }))
+    .filter(({ t, event }) => event && ['done', 'blocked'].includes(t.status))
+    .sort((x, y) => y.event.seq - x.event.seq)[0];
+  const cutoff = a.time || 0;
+  if (
+    standalone &&
+    Date.parse(standalone.created) > cutoff &&
+    (!recent || standalone.created >= recent.event.created)
+  )
+    return { state: 'Update', time: standalone.created, title: 'Current assignment', note: standalone.note };
+  if (recent && Date.parse(recent.event.created) > cutoff)
+    return {
+      state: recent.t.status === 'blocked' ? 'Blocked' : 'Completed',
+      time: recent.event.created,
+      title: recent.t.key + ' · ' + recent.t.title,
+      note: recent.event.note,
+    };
+}
 function render() {
   const agents = $('#agents');
   agents.replaceChildren();
@@ -232,14 +260,35 @@ function render() {
     agents.append(box);
     name.append(el('span', 'avatar ' + a.name, a.name[0]), el('h2', '', a.name));
     const f = a.fields || {};
-    title.append(name, pill(a.missing ? 'Unavailable' : f.State || 'No report', 'reported'));
+    const tasks = data.items.filter((t) => t.assignee === a.name);
+    const report = latestReport(a, tasks);
+    const quota = data.reports?.find((r) => r.actor === a.name && r.kind === 'quota');
+    title.append(
+      name,
+      pill(
+        report?.state || (a.missing ? 'Unavailable' : f.State || 'No report'),
+        report?.state === 'Blocked' ? 'blocked' : 'reported',
+      ),
+    );
     box.append(title);
-    if (!a.missing) {
+    if (report) {
       box.append(
         el(
           'small',
           '',
-          (a.draft ? 'Draft · ' : 'Reported · ') +
+          'Queue · ' +
+            when(report.time) +
+            (a.missing ? ' · Git unavailable' : a.pending ? ' · ' + a.pending + ' unmerged' : ''),
+        ),
+        el('div', 'topic', report.title),
+        el('p', '', report.note),
+      );
+    } else if (!a.missing) {
+      box.append(
+        el(
+          'small',
+          '',
+          (a.draft ? 'Git draft · ' : 'Git handoff · ') +
             when(a.time) +
             (a.pending ? ' · ' + a.pending + ' unmerged' : ''),
         ),
@@ -249,30 +298,34 @@ function render() {
         el('p', '', f.Change || a.log.split('\n')[0]),
       );
     }
-    const mine = data.items.filter((t) => t.assignee === a.name && open(t));
-    const next = mine.find((t) => t.status === 'active') || mine.find((t) => t.status === 'ready');
+    if (quota) box.append(el('small', '', 'Quota reported ' + when(quota.created) + ' · ' + quota.note));
+    const active = tasks.find((t) => t.status === 'active');
+    if (active) box.append(btn('Open ' + active.key + ' →', () => show(active), 'next'));
+    const mine = tasks.filter((t) => open(t) && t.status !== 'active');
+    const next = mine.find((t) => t.status === 'ready');
     const tail = el('div', 'tail'),
       task = next || mine[0];
     const label = {
-      active: 'Claimed',
       waiting: 'Waiting for ' + task?.waiting.join(', '),
       blocked: 'Blocked · needs review',
     };
     tail.append(el('div', 'eyebrow', label[task?.status] || 'Next in queue'));
     if (task) tail.append(btn(task.key + ' · ' + task.title, () => show(task), 'next'));
-    else tail.append(el('p', 'sub', 'Nothing queued'));
+    else tail.append(el('p', 'sub', 'Nothing else queued'));
     if (!a.missing)
       tail.append(
         btn('Report & commits →', () => {
           dialog(a.name + ' · ' + a.branch);
+          body.append(el('small', '', 'Git handoff · ' + when(a.time) + (a.draft ? ' · draft' : '')));
           for (const field of [
             'Task',
+            'Change',
             'Next action',
             'Blockers',
             'Needs',
             'Lesson',
             'Evidence',
-            'Quota',
+            ...(quota ? [] : ['Quota']),
             'Photo',
             'Owner',
           ]) {
@@ -322,7 +375,7 @@ function render() {
     for (const t of items) {
       if (tab === 'inbox' ? !inbox(t) : t.assignee === 'Owner') continue;
       if (!open(t) && !$('#closed').checked && !(tab === 'inbox' && t.unread)) continue;
-      const event = t.history.at(-1);
+      const event = tab === 'inbox' && t.lastUnread ? t.lastUnread : t.history.at(-1);
       const tag =
         t.assignee === 'Owner'
           ? t.kind
@@ -330,8 +383,10 @@ function render() {
             'New reply';
       display(
         t,
-        t.unread && t.history.length > 1 ? event.actor + ' · ' + (event.note || event.action) : t.detail,
-        t.updated,
+        (t.unread && t.history.length > 1) || ['progress', 'block', 'done'].includes(event.action)
+          ? event.actor + ' · ' + (event.note || event.action)
+          : t.detail,
+        event.created,
         tab === 'inbox' ? tag : t.status,
         t.status,
       );

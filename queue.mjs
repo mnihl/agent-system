@@ -36,6 +36,7 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
     CREATE TABLE IF NOT EXISTS links(item INTEGER REFERENCES items(id), dep INTEGER REFERENCES items(id), PRIMARY KEY(item,dep));
     CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, item INTEGER REFERENCES items(id), actor TEXT, action TEXT, note TEXT, created TEXT);
     CREATE TABLE IF NOT EXISTS reads(actor TEXT, item INTEGER, seq INTEGER, PRIMARY KEY(actor,item));
+    CREATE TABLE IF NOT EXISTS reports(actor TEXT, kind TEXT, note TEXT, created TEXT, PRIMARY KEY(actor,kind));
     CREATE TABLE IF NOT EXISTS imports(source TEXT PRIMARY KEY, item INTEGER REFERENCES items(id));`);
   const query = (sql, ...args) => db.prepare(sql).all(...args);
   const one = (sql, ...args) => db.prepare(sql).get(...args);
@@ -65,15 +66,18 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
     for (const e of query('SELECT * FROM events ORDER BY seq')) {
       const t = map.get(e.item);
       t.history.push(e);
-      const routine = actor === 'Owner' && ['claim', 'resume'].includes(e.action);
+      const routine =
+        e.action === 'progress' || (actor === 'Owner' && ['claim', 'resume'].includes(e.action));
       if (
         !routine &&
         e.actor !== actor &&
         ([t.sender, t.assignee].includes(actor) ||
           (actor === 'Owner' && t.sender === 'Plan' && e.actor !== 'Plan')) &&
         e.seq > (seen.get(e.item) || 0)
-      )
+      ) {
         t.unread = true;
+        t.lastUnread = e;
+      }
     }
     for (const t of tasks) t.status = t.state === 'open' ? (t.waiting.length ? 'waiting' : 'ready') : t.state;
     return tasks;
@@ -87,13 +91,25 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
       note,
       now,
     ).lastInsertRowid;
-    run('INSERT OR REPLACE INTO reads VALUES(?,?,?)', actor, id, seq);
+    // A background checkpoint must not acknowledge an incoming message on the agent's behalf.
+    if (action !== 'progress') run('INSERT OR REPLACE INTO reads VALUES(?,?,?)', actor, id, seq);
   }
   function execute(actor, cmd) {
     check(roles.includes(actor) || (actor === 'Plan' && cmd.action === 'create'), 'Unknown role.');
     return transaction(() => {
       const now = new Date().toISOString();
       const { action } = cmd;
+      if (action === 'quota' || (action === 'progress' && cmd.id === '-')) {
+        check(actor !== 'Owner', 'Only agents can post reports.');
+        if (action === 'progress') {
+          check(
+            !one("SELECT id FROM items WHERE assignee=? AND state='active'", actor),
+            'Post progress on your active task by ID.',
+          );
+        }
+        run('INSERT OR REPLACE INTO reports VALUES(?,?,?,?)', actor, action, clean(cmd.note, 500), now);
+        return actor;
+      }
       if (action === 'create') {
         const { assignee, kind } = cmd;
         check(roles.includes(assignee) && kinds.includes(kind), 'Invalid recipient or type.');
@@ -164,6 +180,15 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
       priority = t.priority;
     if (action !== 'reply') check(!terminal.includes(t.state), 'This item is closed.');
     switch (action) {
+      case 'progress':
+        check(
+          own && !owner && t.status === 'active',
+          'Only the assignee can report progress on active work.',
+        );
+        // Keep actionable state, read receipts and pending owner edits intact.
+        record(t.id, actor, action, clean(note, 500), now);
+        run('UPDATE items SET updated=? WHERE id=?', now, t.id);
+        return t.key;
       case 'claim':
         check(own && t.status === 'ready', 'Only the assigned agent can claim a ready item.');
         check(
@@ -171,6 +196,7 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
           'Finish or block your current task first.',
         );
         state = 'active';
+        run("DELETE FROM reports WHERE actor=? AND kind='progress'", actor);
         note = '';
         break;
       case 'block':
@@ -249,6 +275,7 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
   return {
     execute,
     importNote,
+    reports: () => query('SELECT * FROM reports ORDER BY actor,kind'),
     items: (actor = 'Owner') => transaction(() => list(actor), false),
     close: () => db.close(),
   };

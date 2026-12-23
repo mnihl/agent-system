@@ -47,7 +47,7 @@ createServer(async (req, res) => {
     }
     if (req.headers['sec-fetch-site'] === 'cross-site') return send(403, { error: 'Local access only.' });
     if (req.method === 'GET' && req.url === '/api') {
-      return send(200, { ...snapshot, token, items: db.items() });
+      return send(200, { ...snapshot, token, items: db.items(), reports: db.reports() });
     }
     if (req.method === 'POST' && req.url === '/api') {
       if (
@@ -71,4 +71,4 @@ createServer(async (req, res) => {
   } catch (e) {
     send(400, { error: e.message });
   }
-}).listen(5390, '127.0.0.1', () => console.log('Agent System v0.3 • ' + origin + ' • Ctrl+C to stop'));
+}).listen(5390, '127.0.0.1', () => console.log('Agent System v0.3.1 • ' + origin + ' • Ctrl+C to stop'));

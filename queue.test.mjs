@@ -70,6 +70,60 @@ test('starter tasks notify the assignee and only send replies back to the owner'
   q.execute('Owner', { action: 'read', id });
   assert.equal(q.items()[0].unread, false);
 });
+test('progress is quiet and keeps replies, approvals and in-flight owner edits intact', (t) => {
+  const q = setup(t);
+  const id = q.execute('Plan', base);
+  const report = { action: 'progress', id, note: 'Checked the roof. Next compare the glass.' };
+  assert.throws(() => q.execute('Gemini', report), /active/);
+  const task = q.execute('Gemini', { action: 'claim', id });
+  assert.throws(() => q.execute('Claude', report), /assignee/);
+  q.execute('Gemini', report);
+  assert.equal(q.items()[0].unread, false);
+  q.execute('Owner', { action: 'reply', id, version: task.version, note: 'Check both sides' });
+  q.execute('Gemini', report);
+  assert.equal(q.items('Gemini')[0].lastUnread.note, 'Check both sides');
+  q.execute('Gemini', { action: 'reply', id, note: 'Can you confirm the position?' });
+  q.execute('Gemini', report);
+  assert.equal(q.items()[0].lastUnread.note, 'Can you confirm the position?');
+  assert.equal(q.items()[0].status, 'active');
+  q.execute('Gemini', { action: 'done', id, note: 'Checked both platforms.' });
+  assert.throws(() => q.execute('Gemini', report), /closed/);
+});
+test('progress on a peer request does not alert the requester or release dependent work', (t) => {
+  const q = setup(t);
+  const id = q.execute('Claude', base);
+  q.execute('Owner', { ...base, assignee: 'Claude', deps: [id] });
+  q.execute('Gemini', { action: 'claim', id });
+  q.execute('Claude', { action: 'read', id });
+  q.execute('Gemini', { action: 'progress', id, note: 'Checking a photograph' });
+  assert.equal(q.items('Claude')[0].unread, false);
+  assert.equal(q.execute('Claude', { action: 'next' }), null);
+});
+test('off-queue work and observed quota survive restart without creating a ticket', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'queue-reports-'));
+  const q = openQueue(dir);
+  const off = { action: 'progress', id: '-', note: 'Finishing the current walk' };
+  q.execute('Claude', off);
+  q.execute('Claude', { action: 'quota', note: 'Unknown' });
+  q.execute('Claude', { action: 'quota', note: '20% remaining' });
+  assert.throws(() => q.execute('Owner', off), /agents/);
+  assert.throws(() => q.execute('Claude', { ...off, note: '' }), /plain text/);
+  q.close();
+  const restored = openQueue(dir);
+  t.after(() => restored.close());
+  assert.deepEqual(
+    restored.reports().map((r) => r.note),
+    [off.note, '20% remaining'],
+  );
+  assert.equal(restored.items().length, 0);
+  restored.execute('Plan', { ...base, assignee: 'Claude' });
+  restored.execute('Claude', { action: 'claim-next' });
+  assert.throws(() => restored.execute('Claude', off), /active task/);
+  assert.deepEqual(
+    restored.reports().map((r) => r.kind),
+    ['quota'],
+  );
+});
 test('deduplicate handoff imports and owner responses', (t) => {
   const q = setup(t);
   for (let i = 0; i < 2; i++) q.importNote('photo-key', 'Gemini', 'Photo', 'Shopfront', 'Please confirm.');
