@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openQueue } from './queue.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const base = {
+  action: 'create',
+  kind: 'Request',
+  assignee: 'Gemini',
+  title: 'Check canopy',
+  detail: 'Return the height range',
+};
+const setup = (t) => {
+  const q = openQueue(':memory:');
+  t.after(() => q.close());
+  return q;
+};
+test('work is ordered, dependency gates actually prevent early work', (t) => {
+  const q = setup(t);
+  const first = q.execute('Claude', base);
+  const second = q.execute('Owner', {
+    ...base,
+    title: 'Build canopy',
+    assignee: 'Claude',
+    deps: [first],
+    priority: 1,
+  });
+  q.execute('Owner', { ...base, title: 'Backup', assignee: 'Claude', priority: 3 });
+  assert.throws(() => q.execute('Claude', { action: 'claim', id: second }), /ready/);
+  assert.equal(q.execute('Claude', { action: 'next' }).title, 'Backup');
+  assert.throws(() => q.execute('Owner', { action: 'cancel', id: first, note: 'blocked' }), /downstream/);
+  q.execute('Gemini', { action: 'done', id: first, note: 'docs/route.md, abc123' });
+  const next = q.execute('Claude', { action: 'claim-next' });
+  assert.equal(next.key, second);
+  assert.equal(next.status, 'active');
+  assert.throws(() => q.execute('Claude', { action: 'claim-next' }), /already an active/);
+  assert.equal(q.execute('Claude', { action: 'next' }).key, second);
+  assert.equal(q.items().find((t) => t.key === second).unread, false);
+  assert(q.items('Claude').find((i) => i.key === first).unread);
+});
+test('blocked work falls back, priority and retry, replies and stale writes', (t) => {
+  const q = setup(t);
+  const id = q.execute('Claude', base);
+  q.execute('Owner', { ...base, title: 'Next' });
+  q.execute('Gemini', { action: 'claim', id });
+  q.execute('Gemini', { action: 'block', id, note: 'Need owner feedback' });
+  assert.equal(q.execute('Gemini', { action: 'next' }).title, 'Next');
+  q.execute('Owner', { action: 'priority', id, note: '1' });
+  q.execute('Owner', { action: 'resume', id, note: 'Received' });
+  assert.equal(q.execute('Gemini', { action: 'next' }).key, id);
+  assert.throws(() => q.execute('Owner', { action: 'reply', id, version: 1, note: 'old' }), /changed/);
+  q.execute('Owner', { action: 'reply', id, note: 'Read the update' });
+  assert(q.items('Gemini')[0].unread);
+  q.execute('Gemini', { action: 'read', id });
+  assert(!q.items('Gemini')[0].unread);
+});
+test('starter tasks notify the assignee and only send replies back to the owner', (t) => {
+  const q = setup(t);
+  const id = q.execute('Plan', base);
+  assert.equal(q.items()[0].unread, false);
+  assert.equal(q.items('Gemini')[0].unread, true);
+  q.execute('Gemini', { action: 'claim-next' });
+  assert.throws(() => q.execute('Gemini', { action: 'claim-next' }), /already an active/);
+  assert.equal(q.items()[0].unread, false);
+  q.execute('Gemini', { action: 'reply', id, note: 'Source found' });
+  assert.equal(q.items()[0].unread, true);
+  q.execute('Owner', { action: 'read', id });
+  assert.equal(q.items()[0].unread, false);
+});
+test('deduplicate handoff imports and owner responses', (t) => {
+  const q = setup(t);
+  for (let i = 0; i < 2; i++) q.importNote('photo-key', 'Gemini', 'Photo', 'Shopfront', 'Please confirm.');
+  assert.equal(q.items().length, 1);
+  q.execute('Owner', { action: 'done', id: 1, note: 'Use estimate' });
+  assert(q.items('Gemini')[0].unread);
+  assert.equal(q.items()[0].result, 'Use estimate');
+  assert.throws(() => q.execute('Owner', { action: 'done', id: 1, note: 'again' }), /closed/);
+});
+test('reject bad references, duplicate work and unassigned completions', (t) => {
+  const q = setup(t);
+  const id = q.execute('Claude', base);
+  assert.throws(() => q.execute('Claude', { ...base, deps: [800] }), /Unknown/);
+  assert.throws(() => q.execute('Codex', base), /already/);
+  assert.throws(() => q.execute('Claude', { action: 'done', id, note: 'test' }), /assignee/);
+  assert.throws(() => q.execute('Gemini', { action: 'done', id, note: '' }), /plain text/);
+  assert.equal(q.items().length, 1);
+});
+test('two processes racing for one claim and a subsequent restart', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'queue-check-'));
+  const q = openQueue(folder);
+  q.execute('Claude', base);
+  q.close();
+  const js =
+    "import {openQueue} from './queue.mjs';const q=openQueue(process.argv[1]);q.execute('Gemini',{action:'claim',id:1});q.close()";
+  const claim = () =>
+    promisify(execFile)(process.execPath, ['--input-type=module', '-e', js, folder], {
+      cwd: import.meta.dirname,
+    });
+  const results = await Promise.allSettled([claim(), claim()]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.match(results.find((r) => r.status === 'rejected').reason.message, /ready/);
+  const restored = openQueue(folder);
+  assert.equal(restored.execute('Gemini', { action: 'next' }).status, 'active');
+  assert.equal(restored.items()[0].history.length, 2);
+  restored.close();
+});

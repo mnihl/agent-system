@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>stlm · Coordination</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="row">
+          <svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true">
+            <rect width="36" height="36" rx="8" fill="#b9dd73" />
+            <path
+              d="M7 25h5V12h12V7m0 5v12h5m-5 0v5M7 12h5"
+              stroke="#1b332f"
+              stroke-width="3.5"
+              fill="none"
+            />
+          </svg>
+          <strong>stlm</strong><span class="division">Agent system &nbsp; / &nbsp; 0.3</span>
+        </div>
+        <nav class="row">
+          <a href="http://127.0.0.1:5376/" target="_blank" rel="noopener">Game dashboard ↗</a
+          ><button id="guide">Agent setup</button>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="bar title">
+        <div>
+          <div class="eyebrow">Hammarby Sjöstad</div>
+          <h1>Project coordination</h1>
+        </div>
+        <button class="primary" id="new">＋ Assign work</button>
+      </div>
+      <div class="bar status">
+        <small id="fresh" aria-live="polite">Checking worktrees…</small
+        ><small>Local only &nbsp;·&nbsp; No automatic dispatch</small>
+      </div>
+      <div id="conflicts"></div>
+      <section id="agents" aria-label="Agent reports"></section>
+      <div class="bar toolbar">
+        <nav id="tabs" aria-label="Views">
+          <button data-tab="inbox">Your inbox <b></b></button
+          ><button data-tab="queue">Work queue <b></b></button><button data-tab="activity">History</button>
+        </nav>
+        <div class="row">
+          <select id="who" aria-label="Filter by participant">
+            <option value="">All participants</option>
+            <option>Claude</option>
+            <option>Gemini</option>
+            <option>Codex</option>
+            <option>Owner</option></select
+          ><label class="inline"><input id="closed" type="checkbox" /> Include closed</label>
+        </div>
+      </div>
+      <div id="list"></div>
+      <footer>
+        Reports come from Git handoffs. Queue entries persist locally in SQLite. An answer is available at the
+        agent’s next check.
+      </footer>
+    </main>
+    <dialog id="modal">
+      <div class="bar">
+        <h2 id="heading"></h2>
+        <button class="close" aria-label="Close dialog">×</button>
+      </div>
+      <div id="body"></div>
+      <p id="error" role="alert"></p>
+    </dialog>
+    <template id="create">
+      <form id="ticket">
+        <label>Title<input name="title" maxlength="160" placeholder="What should change?" required /></label>
+        <div class="row">
+          <label
+            >Assign to<select name="assignee">
+              <option>Claude</option>
+              <option>Gemini</option>
+              <option>Codex</option>
+            </select></label
+          >
+          <label
+            >Type<select name="kind">
+              <option>Task</option>
+              <option>Request</option>
+            </select></label
+          >
+          <label
+            >Priority<select name="priority">
+              <option value="1">High</option>
+              <option value="2" selected>Normal</option>
+              <option value="3">Low</option>
+            </select></label
+          >
+        </div>
+        <label
+          >Instructions and acceptance test<textarea
+            required
+            name="detail"
+            maxlength="2000"
+            rows="5"
+            placeholder="What would you like to see or verify when this is finished?"
+          ></textarea>
+        </label>
+        <fieldset id="dependencies"><legend>Wait for these items first</legend></fieldset>
+        <small
+          >Only add dependencies that actually block progress. The assigned agent can pick this up on its next
+          queue check.</small
+        >
+        <button class="primary">Add to queue</button>
+      </form>
+    </template>
+  </body>
+</html>
