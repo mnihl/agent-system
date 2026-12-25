@@ -1,4 +1,6 @@
 import { openQueue, identify, roles, kinds } from './queue.mjs';
+import { inspect, resolveCommit } from './status.mjs';
+import { plan } from './planning.mjs';
 function match(s, group) {
   return group.find((x) => x.toLowerCase() === s?.toLowerCase());
 }
@@ -6,7 +8,7 @@ const [name, action, ...args] = process.argv.slice(2);
 const actor = match(name, roles.slice(0, 3));
 if (!actor || !action) {
   console.log(
-    'Use node agent.mjs Claude|Gemini|Codex inbox|list|next|claim-next|show|create|claim|progress|quota|reply|block|resume|done|cancel|read. See AGENTS.md.',
+    'Use node agent.mjs Claude|Gemini|Codex brief|inbox|list|next|claim-next|show|create|claim|progress|quota|reply|block|resume|implement|submit|revise|link|pass|done|cancel|read. See AGENTS.md.',
   );
   process.exitCode = 1;
 } else {
@@ -14,7 +16,29 @@ if (!actor || !action) {
   try {
     const [id, ...rest] = args;
     let result;
-    if (action === 'list' || action === 'inbox') {
+    if (action === 'brief') {
+      const snapshot = await inspect(q, false);
+      const { build, backlog, items } = plan(q.items(actor), snapshot);
+      const a = snapshot.agents.find((a) => a.name === actor);
+      result = {
+        main: snapshot.main,
+        build,
+        branch: a.branch,
+        head: a.head,
+        edits: a.edits,
+        missing: a.missing,
+        handoff: a.stale ? 'May predate a commit. Verify against Git.' : 'Check handoff and working tree.',
+        ...backlog.find((b) => b.name === actor),
+        drafts: undefined,
+        work: items
+          .filter((t) => t.assignee === actor && !['done', 'cancelled'].includes(t.state))
+          .map((t) => [t.key, t.status, t.title, t.evidence]),
+      };
+    } else if (action === 'link' || action === 'pass') {
+      const [ref, ...words] = rest;
+      const sha = await resolveCommit(actor, ref, action === 'pass');
+      result = q.execute(actor, { action, id, sha, note: words.join(' ') });
+    } else if (action === 'list' || action === 'inbox') {
       result = q
         .items(actor)
         .filter(
@@ -31,6 +55,8 @@ if (!actor || !action) {
           title: t.title,
           priority: t.priority,
           status: t.status,
+          review: t.review,
+          commit: t.commit,
           waiting: t.waiting,
           unread: t.unread,
           last: (t.lastUnread || t.history.at(-1)).note,

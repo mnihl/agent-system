@@ -4,10 +4,12 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { openQueue } from './queue.mjs';
 import { inspect } from './status.mjs';
+import { plan } from './planning.mjs';
 
 const db = openQueue();
 const token = randomBytes(24).toString('hex');
-const host = '127.0.0.1:5390';
+const port = Number(process.env.COORDINATION_PORT || 5390);
+const host = '127.0.0.1:' + port;
 const origin = 'http://' + host;
 let snapshot = { agents: [], conflicts: [] },
   checking = false;
@@ -16,7 +18,8 @@ async function sync() {
   checking = true;
   try {
     snapshot = await inspect(db);
-  } catch {
+  } catch (error) {
+    console.error('Git inspection failed', error.message);
     snapshot = { ...snapshot, offline: true };
   } finally {
     checking = false;
@@ -47,7 +50,7 @@ createServer(async (req, res) => {
     }
     if (req.headers['sec-fetch-site'] === 'cross-site') return send(403, { error: 'Local access only.' });
     if (req.method === 'GET' && req.url === '/api') {
-      return send(200, { ...snapshot, token, items: db.items(), reports: db.reports() });
+      return send(200, { ...snapshot, token, ...plan(db.items(), snapshot), reports: db.reports() });
     }
     if (req.method === 'POST' && req.url === '/api') {
       if (
@@ -63,7 +66,20 @@ createServer(async (req, res) => {
         if (body.length > 24000) return send(413, { error: 'Message too long.' });
       }
       const command = JSON.parse(body);
-      if (!['create', 'reply', 'done', 'cancel', 'resume', 'read', 'priority'].includes(command.action))
+      if (
+        ![
+          'create',
+          'reply',
+          'done',
+          'cancel',
+          'resume',
+          'read',
+          'priority',
+          'archive',
+          'restore',
+          'revise',
+        ].includes(command.action)
+      )
         throw Error('Unknown action');
       return send(200, { result: db.execute('Owner', command) });
     }
@@ -71,4 +87,4 @@ createServer(async (req, res) => {
   } catch (e) {
     send(400, { error: e.message });
   }
-}).listen(5390, '127.0.0.1', () => console.log('Agent System v0.3.1 • ' + origin + ' • Ctrl+C to stop'));
+}).listen(port, '127.0.0.1', () => console.log('Agent System v0.4 • ' + origin + ' • Ctrl+C to stop'));

@@ -43,7 +43,7 @@ async function refresh(force = false) {
     const d = await r.json();
     if (n !== latest) return;
     data = d;
-    const sig = JSON.stringify([d.items, d.agents, d.reports, d.offline]);
+    const sig = JSON.stringify([d.items, d.agents, d.reports, d.offline, d.build, d.main]);
     if (sig !== signature || force) {
       render();
       signature = sig;
@@ -102,6 +102,23 @@ function show(t) {
     ),
   );
   if (context(t)) body.append(el('div', 'alert', context(t)));
+  if (t.evidence) body.append(el('strong', '', t.evidence));
+  if (t.state === 'approval')
+    body.append(
+      el(
+        'p',
+        'alert',
+        'Review the diff in the agent chat. Each commit needs explicit approval there. Merges require separate approval. Only you push.',
+      ),
+    );
+  if (t.group === 'Possibly outdated')
+    body.append(
+      el(
+        'p',
+        'sub',
+        'A newer handoff or clean checkout may supersede this request. Archiving leaves it unanswered.',
+      ),
+    );
   if (t.deps.length) {
     const row = el('div', 'row');
     row.append(el('small', '', 'Depends on'));
@@ -140,6 +157,14 @@ function show(t) {
   if (t.assignee === 'Owner' && t.status === 'ready')
     row.append(btn('Answer & close', () => action('done', input.value), 'primary'));
   row.append(btn('Reply', () => action('reply', input.value)));
+  if (open(t) && t.history[0].action === 'reported')
+    row.append(
+      btn(t.archived ? 'Restore' : 'Archive without answering', () =>
+        action(t.archived ? 'restore' : 'archive'),
+      ),
+    );
+  if (['implemented', 'approval'].includes(t.state))
+    row.append(btn('Request changes', () => action('revise', input.value)));
   if (t.status === 'blocked') row.append(btn('Return to queue', () => action('resume', input.value)));
   if (open(t))
     row.append(
@@ -155,10 +180,12 @@ function show(t) {
     el('small', '', 'Replies are saved in the queue. An idle session must be resumed to read them.'),
   );
 }
-function form() {
+function form(draft) {
   dialog('Assign work');
   body.append($('#create').content.cloneNode(true));
   const form = $('#ticket');
+  if (draft?.assignee)
+    for (const key of ['title', 'detail', 'assignee']) form.elements[key].value = draft[key];
   for (const t of data.items.filter(open)) {
     const l = el('label', 'inline'),
       c = el('input');
@@ -177,17 +204,25 @@ function form() {
 }
 $('#new').onclick = form;
 function setup() {
-  dialog('Connect each agent · v0.3.1');
+  dialog('Connect each agent · v0.4');
   body.append(
     el(
       'p',
       '',
-      'Paste the matching prompt once per session, including fresh sessions. Let the previous writer stop first. These prompts also upgrade sessions using v0.3.',
+      'Open a fresh session in the same folder after the previous writer stops. Paste the matching prompt once. No branch sync required.',
     ),
   );
   for (const role of ['Claude', 'Gemini', 'Codex']) {
     const folder = { Claude: 'stlm-worktrees/claude', Gemini: 'stlm-worktrees/gemini', Codex: 'stlm' }[role];
-    const prompt = `Use Agent System v0.3.1 as ${role} in $HOME/${folder}. Read git show main:AGENTS.md and $HOME/agent-system/AGENTS.md now. Follow their reporting rules over any older checkout or batch instructions. For a fresh session also follow git show main:docs/resume.md. Check your worktree and run node "$HOME/agent-system/agent.mjs" ${role} inbox in PowerShell. Keep current assignments first, then claim the next ready in-scope task. Report routine progress and quota in the queue. Commit reviewable work with related tests and docs. Reserve standalone handoffs for session boundaries, serious blockers or recovery. Never push or add agent co-authors.`;
+    const focus = {
+      Claude:
+        'Check implementation requests against owner priorities. For Q-122, assess the smallest reversible streaming change first. Q-061 is a completed plan. Ask before expanding scope.',
+      Gemini:
+        'Compare research/route with current main. Reconcile Q-144 as a notice only. Check for remaining reference gaps in the new ridge, café and tram. Use committed main files without syncing.',
+      Codex:
+        'Independently verify the exact hash on the next QA ticket. Check changes since the last tested build, record evidence, and block on defects. Preserve pending instruction edits.',
+    }[role];
+    const prompt = `Use v0.4 as ${role} in $HOME/${folder}. Read $HOME/agent-system/AGENTS.md, $HOME/stlm/AGENTS.md and $HOME/stlm/docs/resume.md from disk. Check your handoff, Git status and diffs. Preserve local edits. In PowerShell run node "$HOME/agent-system/agent.mjs" ${role} brief and repeat with inbox. Respect current owner priorities. Check evidence before claiming in-scope work. ${focus} Use the queue for updates. Leave changes uncommitted. Ask for explicit approval per commit and separate approval per merge or sync. Never push or credit agents in commits.`;
     const row = el('div', 'row');
     row.append(
       el('strong', '', role),
@@ -228,9 +263,12 @@ function latestReport(a, tasks) {
   const recent = tasks
     .map((t) => ({
       t,
-      event: t.history.findLast((e) => e.actor === a.name && ['done', 'block'].includes(e.action)),
+      event: t.history.findLast(
+        (e) =>
+          e.actor === a.name && ['done', 'block', 'implement', 'submit', 'link', 'pass'].includes(e.action),
+      ),
     }))
-    .filter(({ t, event }) => event && ['done', 'blocked'].includes(t.status))
+    .filter(({ t, event }) => event && ['done', 'blocked', 'implemented', 'approval'].includes(t.status))
     .sort((x, y) => y.event.seq - x.event.seq)[0];
   const cutoff = a.time || 0;
   if (
@@ -241,13 +279,127 @@ function latestReport(a, tasks) {
     return { state: 'Update', time: standalone.created, title: 'Current assignment', note: standalone.note };
   if (recent && Date.parse(recent.event.created) > cutoff)
     return {
-      state: recent.t.status === 'blocked' ? 'Blocked' : 'Completed',
+      state:
+        {
+          block: 'Blocked',
+          implement: 'Implemented',
+          submit: 'Awaiting approval',
+          link: 'Committed',
+          pass: 'Verified',
+        }[recent.event.action] || 'Reported done',
+      task: recent.t,
       time: recent.event.created,
       title: recent.t.key + ' · ' + recent.t.title,
       note: recent.event.note,
     };
 }
+function concise(value, limit) {
+  const text = value.replaceAll('`', '').trim();
+  return text.length <= limit ? text : text.slice(0, limit).replace(/\s+\S*$/, '') + '…';
+}
+const visitKey = 'stlm-v04-last-visit';
+let previous,
+  started = false;
+try {
+  previous = JSON.parse(localStorage.getItem(visitKey));
+} catch {}
+function summary() {
+  const digest = $('#digest'),
+    planning = $('#planning');
+  digest.replaceChildren();
+  planning.replaceChildren();
+  if (!data.checked) return;
+  const events = data.items
+    .flatMap((t) => t.history.map((e) => ({ t, e })))
+    .sort((a, b) => b.e.seq - a.e.seq);
+  const marker = { time: Date.now(), seq: events[0]?.e.seq || 0, hash: data.build?.hash };
+  const save = () => {
+    try {
+      localStorage.setItem(visitKey, JSON.stringify(marker));
+    } catch {}
+  };
+  if (!started && !data.offline) {
+    save();
+    started = true;
+  }
+  const recent = events.filter(
+    ({ e }) =>
+      e.seq > (previous?.seq ?? marker.seq) &&
+      ['block', 'submit', 'link', 'done', 'pass', 'revise', 'implement'].includes(e.action),
+  );
+  const headline = el('div', 'bar');
+  headline.append(
+    el('h2', '', previous ? 'Since your last visit' : 'Current overview'),
+    el('small', '', previous ? 'Since ' + when(previous.time) : 'Your first visit on this browser'),
+  );
+  digest.append(headline);
+  const grid = el('div', 'overview');
+  function tile(label, text) {
+    const node = el('div');
+    node.append(el('div', 'eyebrow', label), el('p', '', text));
+    grid.append(node);
+    return node;
+  }
+  const b = data.build;
+  if (b) {
+    tile(
+      (previous?.hash && previous.hash !== b.hash ? 'New on main · ' : 'Game on main · ') +
+        b.hash.slice(0, 8),
+      b.title,
+    );
+    const qa = data.items.find((t) => t.key === b.review);
+    const blocked = data.items.filter((t) => t.state === 'blocked');
+    const slot = tile(
+      'Independent QA',
+      data.offline
+        ? 'Git status unavailable'
+        : (b.status === 'Verified' ? 'Verified at this commit' : 'Verification pending · ' + b.status) +
+            (blocked.length ? ' · ' + blocked.length + ' blocked tasks' : ''),
+    );
+    if (qa) slot.append(btn('Review ' + qa.key + ' →', () => show(qa), 'link'));
+    for (const t of blocked.slice(0, 2)) slot.append(btn(t.key + ' · ' + t.title, () => show(t), 'link'));
+  }
+  const needs = data.items.filter(
+    (t) => open(t) && ['Awaiting your review', 'Decisions and blockers'].includes(t.group),
+  );
+  const slot = tile(
+    'Your decisions',
+    needs.length ? needs.length + ' need attention' : 'No explicit blockers or approval requests.',
+  );
+  const requests = data.items.filter(
+    (t) => open(t) && ['Feedback', 'Photo requests', 'Optional photos', 'Ideas'].includes(t.group),
+  );
+  const focus = needs[0] || requests.sort((a, b) => b.id - a.id)[0];
+  if (focus)
+    slot.append(
+      btn(
+        focus.key + ' · ' + (focus.kind === 'Feedback' ? concise(focus.detail, 105) : focus.title),
+        () => show(focus),
+        'link',
+      ),
+    );
+  digest.append(grid);
+  if (previous) {
+    const updates = el('details', 'recent');
+    updates.append(el('summary', '', recent.length + ' milestones and blockers since your visit'));
+    for (const { t, e } of recent.slice(0, 15))
+      updates.append(btn(e.actor + ' · ' + e.action + ' · ' + t.key + ' ' + t.title, () => show(t), 'link'));
+    if (recent.length > 15) updates.append(el('small', '', 'Latest 15 shown. See History for more.'));
+    digest.append(updates);
+  }
+  for (const b of data.backlog || []) {
+    const box = el('div');
+    box.append(
+      el('h3', '', b.name),
+      el('small', '', b.ready.length ? 'Active or ready · ' + b.ready.join(', ') : 'No ready work'),
+    );
+    for (const hint of b.hints) box.append(el('p', 'sub', hint));
+    for (const draft of b.drafts) box.append(btn('Draft · ' + draft.title, () => form(draft), 'next'));
+    planning.append(box);
+  }
+}
 function render() {
+  summary();
   const agents = $('#agents');
   agents.replaceChildren();
   const alerts = $('#conflicts');
@@ -262,11 +414,13 @@ function render() {
     const f = a.fields || {};
     const tasks = data.items.filter((t) => t.assignee === a.name);
     const report = latestReport(a, tasks);
+    const backlog = data.backlog?.find((b) => b.name === a.name);
     const quota = data.reports?.find((r) => r.actor === a.name && r.kind === 'quota');
     title.append(
       name,
       pill(
-        report?.state || (a.missing ? 'Unavailable' : f.State || 'No report'),
+        report?.state ||
+          (a.missing ? 'Unavailable' : a.stale ? 'Check handoff' : (f.State || 'No report').slice(0, 40)),
         report?.state === 'Blocked' ? 'blocked' : 'reported',
       ),
     );
@@ -280,8 +434,29 @@ function render() {
             when(report.time) +
             (a.missing ? ' · Git unavailable' : a.pending ? ' · ' + a.pending + ' unmerged' : ''),
         ),
-        el('div', 'topic', report.title),
-        el('p', '', report.note),
+        el('div', 'topic', concise(report.title, 92)),
+        el('p', '', concise(report.note, 145)),
+      );
+      if (report.task) box.append(btn('Full update →', () => show(report.task), 'link'));
+      if (a.stale) box.append(el('small', '', 'Git handoff may be outdated · ' + a.head.slice(0, 8)));
+    } else if (a.stale) {
+      box.append(
+        el('small', '', a.branch + ' · ' + a.head.slice(0, 8)),
+        el(
+          'div',
+          'topic',
+          a.behind
+            ? a.behind + ' commits behind main'
+            : a.pending
+              ? a.pending + ' commits outside main'
+              : 'In sync with main',
+        ),
+        el(
+          'p',
+          '',
+          'The handoff may predate a commit.' +
+            (a.edits ? ' ' + a.edits + ' local instruction edits.' : ' No local edits.'),
+        ),
       );
     } else if (!a.missing) {
       box.append(
@@ -298,7 +473,9 @@ function render() {
         el('p', '', f.Change || a.log.split('\n')[0]),
       );
     }
-    if (quota) box.append(el('small', '', 'Quota reported ' + when(quota.created) + ' · ' + quota.note));
+    if (backlog?.hints.length) box.append(el('small', '', backlog.hints[0]));
+    if (quota && Date.now() - Date.parse(quota.created) < 5 * 3600000)
+      box.append(el('small', '', 'Quota reported ' + when(quota.created) + ' · ' + concise(quota.note, 85)));
     const active = tasks.find((t) => t.status === 'active');
     if (active) box.append(btn('Open ' + active.key + ' →', () => show(active), 'next'));
     const mine = tasks.filter((t) => open(t) && t.status !== 'active');
@@ -308,6 +485,8 @@ function render() {
     const label = {
       waiting: 'Waiting for ' + task?.waiting.join(', '),
       blocked: 'Blocked · needs review',
+      implemented: 'Implemented · awaiting submission',
+      approval: 'Awaiting owner review',
     };
     tail.append(el('div', 'eyebrow', label[task?.status] || 'Next in queue'));
     if (task) tail.append(btn(task.key + ' · ' + task.title, () => show(task), 'next'));
@@ -316,7 +495,18 @@ function render() {
       tail.append(
         btn('Report & commits →', () => {
           dialog(a.name + ' · ' + a.branch);
-          body.append(el('small', '', 'Git handoff · ' + when(a.time) + (a.draft ? ' · draft' : '')));
+          body.append(
+            el('small', '', 'Git handoff · ' + when(a.time) + (a.draft ? ' · draft' : '')),
+            el('p', '', a.head?.slice(0, 8) + ' · ' + a.behind + ' behind main · ' + a.pending + ' ahead'),
+          );
+          if (a.stale)
+            body.append(
+              el(
+                'div',
+                'alert',
+                'This handoff mentions pending work that may already be committed. Check the commits below.',
+              ),
+            );
           for (const field of [
             'Task',
             'Change',
@@ -332,18 +522,21 @@ function render() {
             if (f[field] && !/^none\b/i.test(f[field]))
               body.append(el('h3', '', field), el('p', '', f[field]));
           }
+          if (quota) body.append(el('h3', '', 'Quota · ' + when(quota.created)), el('p', '', quota.note));
           body.append(el('small', '', a.edits + ' local edits · latest commits'), el('pre', '', a.log));
         }),
       );
     box.append(tail);
   }
-  const inbox = (t) => t.assignee === 'Owner' || t.unread;
+  const inbox = (t) => t.assignee === 'Owner' || t.unread || t.state === 'approval';
   for (const b of document.querySelectorAll('[data-tab]')) {
     b.setAttribute('aria-pressed', String(tab === b.dataset.tab));
     const count = b.querySelector('b');
     if (count)
       count.textContent = data.items.filter((t) =>
-        b.dataset.tab === 'queue' ? t.assignee !== 'Owner' && open(t) : inbox(t) && (open(t) || t.unread),
+        b.dataset.tab === 'queue'
+          ? t.assignee !== 'Owner' && open(t)
+          : inbox(t) && !['Possibly outdated', 'Archived'].includes(t.group) && (open(t) || t.unread),
       ).length;
   }
   const who = $('#who').value;
@@ -351,6 +544,7 @@ function render() {
   const list = $('#list');
   list.replaceChildren();
   $('#closed').parentElement.hidden = tab === 'activity';
+  const groups = new Map();
   const display = (t, text, time, tag, style) => {
     const row = btn('', () => show(t), 'entry'),
       side = el('div', 'side'),
@@ -358,12 +552,17 @@ function render() {
       end = el('div', 'end');
     side.append(pill(tag, style), el('small', '', t.key + ' · ' + priority[t.priority]));
     center.append(el('strong', '', t.title));
+    if (t.evidence) center.append(el('small', '', t.evidence));
     if (tab === 'inbox' && context(t)) center.append(el('small', '', context(t)));
     center.append(el('p', '', text));
     if (t.waiting.length) center.append(el('small', '', 'Waiting on ' + t.waiting.join(', ')));
     end.append(el('strong', '', t.sender + ' → ' + t.assignee), el('small', '', when(time)));
     row.append(side, center, end);
-    list.append(row);
+    if (tab === 'inbox') {
+      const rows = groups.get(t.group) || [];
+      rows.push(row);
+      groups.set(t.group, rows);
+    } else list.append(row);
   };
   if (tab === 'activity') {
     for (const { t, e } of items
@@ -387,10 +586,37 @@ function render() {
           ? event.actor + ' · ' + (event.note || event.action)
           : t.detail,
         event.created,
-        tab === 'inbox' ? tag : t.status,
+        tab === 'inbox'
+          ? t.state === 'approval'
+            ? 'Review'
+            : tag
+          : t.commit
+            ? 'Committed'
+            : t.review && t.state === 'done'
+              ? 'Verified'
+              : t.status,
         t.status,
       );
     }
+  for (const name of [
+    'Decisions and blockers',
+    'Awaiting your review',
+    'Agent updates',
+    'Feedback',
+    'Photo requests',
+    'Optional photos',
+    'Ideas',
+    'Possibly outdated',
+    'Archived',
+  ]) {
+    const rows = groups.get(name);
+    if (!rows) continue;
+    const section = el('details', 'group');
+    section.open = expanded.get(name) ?? !['Possibly outdated', 'Archived'].includes(name);
+    section.ontoggle = () => expanded.set(name, section.open);
+    section.append(el('summary', '', name + ' · ' + rows.length), ...rows);
+    list.append(section);
+  }
   if (!list.children.length)
     list.append(
       el('p', 'empty', tab === 'inbox' ? 'No requests need your attention.' : 'No items match this view.'),
@@ -401,6 +627,7 @@ for (const button of document.querySelectorAll('[data-tab]'))
     tab = button.dataset.tab;
     render();
   };
+const expanded = new Map();
 $('#who').onchange = $('#closed').onchange = render;
 refresh();
 setInterval(() => refresh(), 10000);

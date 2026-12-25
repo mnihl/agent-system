@@ -37,6 +37,9 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
     CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, item INTEGER REFERENCES items(id), actor TEXT, action TEXT, note TEXT, created TEXT);
     CREATE TABLE IF NOT EXISTS reads(actor TEXT, item INTEGER, seq INTEGER, PRIMARY KEY(actor,item));
     CREATE TABLE IF NOT EXISTS reports(actor TEXT, kind TEXT, note TEXT, created TEXT, PRIMARY KEY(actor,kind));
+    CREATE TABLE IF NOT EXISTS deliveries(item INTEGER PRIMARY KEY REFERENCES items(id), sha TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS reviews(sha TEXT PRIMARY KEY, item INTEGER UNIQUE REFERENCES items(id));
+    CREATE TABLE IF NOT EXISTS archived(item INTEGER PRIMARY KEY REFERENCES items(id));
     CREATE TABLE IF NOT EXISTS imports(source TEXT PRIMARY KEY, item INTEGER REFERENCES items(id));`);
   const query = (sql, ...args) => db.prepare(sql).all(...args);
   const one = (sql, ...args) => db.prepare(sql).get(...args);
@@ -56,6 +59,9 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
   function list(actor) {
     const tasks = query('SELECT * FROM items ORDER BY priority,id');
     const map = new Map(tasks.map((t) => [t.id, t]));
+    for (const { item, sha } of query('SELECT * FROM reviews')) map.get(item).review = sha;
+    for (const { item, sha } of query('SELECT * FROM deliveries')) map.get(item).commit = sha;
+    for (const { item } of query('SELECT * FROM archived')) map.get(item).archived = true;
     for (const t of tasks)
       Object.assign(t, { key: key(t.id), deps: [], waiting: [], history: [], unread: false });
     for (const { item, dep } of query('SELECT * FROM links')) {
@@ -121,11 +127,19 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
           detail = clean(cmd.detail),
           priority = Number(cmd.priority ?? 2);
         check([1, 2, 3].includes(priority), 'Priority must be 1, 2 or 3.');
-        const deps = [...new Set((cmd.deps || []).map(identify))];
+        const mentioned =
+          assignee === 'Owner'
+            ? []
+            : [...detail.matchAll(/(?:^|\n)Depends on (Q-\d+)\b/gi)].map((m) => identify(m[1]));
+        const deps = [...new Set([...(cmd.deps || []).map(identify), ...mentioned])];
         for (const dep of deps)
           check(
-            one('SELECT id FROM items WHERE id=? AND state!=?', dep, 'cancelled'),
-            'Unknown or cancelled dependency ' + key(dep),
+            one(
+              'SELECT id FROM items WHERE id=? AND state!=? AND id NOT IN (SELECT item FROM archived)',
+              dep,
+              'cancelled',
+            ),
+            'Unknown, archived or cancelled dependency ' + key(dep),
           );
         check(
           !one(
@@ -169,10 +183,10 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
         run('INSERT OR REPLACE INTO reads VALUES(?,?,?)', actor, t.id, t.history.at(-1).seq);
         return t.key;
       }
-      return change(t, action, cmd.note, actor, now);
+      return change(t, action, cmd.note, actor, now, cmd.sha);
     });
   }
-  function change(t, action, note, actor, now) {
+  function change(t, action, note, actor, now, sha) {
     const own = t.assignee === actor,
       owner = actor === 'Owner';
     let state = t.state,
@@ -180,6 +194,56 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
       priority = t.priority;
     if (action !== 'reply') check(!terminal.includes(t.state), 'This item is closed.');
     switch (action) {
+      case 'archive':
+      case 'restore':
+        check(
+          owner && own && t.history[0].action === 'reported',
+          'Only imported owner notes can be archived.',
+        );
+        check(
+          action === 'restore' ||
+            !one(
+              "SELECT id FROM links JOIN items ON item=id WHERE dep=? AND state NOT IN ('done','cancelled')",
+              t.id,
+            ),
+          'An open task needs this answer.',
+        );
+        if (action === 'archive') run('INSERT OR IGNORE INTO archived VALUES(?)', t.id);
+        else run('DELETE FROM archived WHERE item=?', t.id);
+        note = action === 'archive' ? 'Filed without a decision' : 'Returned to the inbox';
+        break;
+      case 'implement':
+      case 'submit':
+        check(
+          own && !owner && !t.review && t.state === (action === 'implement' ? 'active' : 'implemented'),
+          'Claim, implement and submit your own work in order.',
+        );
+        state = action === 'implement' ? 'implemented' : 'approval';
+        note = clean(note);
+        break;
+      case 'revise':
+        check(
+          (own || owner) && ['implemented', 'approval'].includes(state),
+          'Only pending work can return for revisions.',
+        );
+        state = 'open';
+        note = clean(note);
+        break;
+      case 'link':
+      case 'pass':
+        check(own && !owner && /^[0-9a-f]{40}$/.test(sha), 'A verified full commit ID is required.');
+        if (action === 'pass') {
+          check(
+            t.review === sha && state === 'active',
+            'Claim the matching review and check the exact requested commit.',
+          );
+        } else {
+          check(!t.review && state === 'approval', 'Only submitted work can be linked.');
+          run('INSERT INTO deliveries VALUES(?,?)', t.id, sha);
+        }
+        state = 'done';
+        result = note = clean(note);
+        break;
       case 'progress':
         check(
           own && !owner && t.status === 'active',
@@ -213,6 +277,7 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
         note = note ? clean(note) : 'Returned to queue';
         break;
       case 'done':
+        check(!t.review, 'Use pass with the exact tested commit and evidence, or block on findings.');
         check(
           own && ['active', 'ready'].includes(t.status),
           'Only the assignee can finish a ready or active task.',
@@ -243,6 +308,7 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
       default:
         throw Error('Unknown action.');
     }
+    if (action !== 'archive') run('DELETE FROM archived WHERE item=?', t.id);
     run(
       'UPDATE items SET state=?,result=?,priority=?,updated=?,version=version+1 WHERE id=?',
       state,
@@ -253,6 +319,31 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
     );
     record(t.id, actor, action, note, now);
     return action === 'claim' ? list(actor).find((row) => row.id === t.id) : t.key;
+  }
+  // A review is an independent check, never permission to commit, merge or publish.
+  function ensureReview(sha, subject) {
+    check(/^[0-9a-f]{40}$/.test(sha), 'Invalid review target.');
+    return transaction(() => {
+      const prior = one('SELECT item FROM reviews WHERE sha=?', sha);
+      if (prior) return key(prior.item);
+      const now = new Date().toISOString();
+      const title = 'Verify game changes · ' + sha.slice(0, 8);
+      const detail =
+        subject.slice(0, 300) +
+        '\nReview ' +
+        sha +
+        ' independently. Inspect the diff, run relevant checks and report evidence and gaps. Block on defects. No commit, merge or deployment authority.';
+      const id = run(
+        "INSERT INTO items(kind,sender,assignee,title,detail,priority,state,created,updated) VALUES('Task','Plan','Codex',?,?,1,'open',?,?)",
+        title,
+        detail,
+        now,
+        now,
+      ).lastInsertRowid;
+      run('INSERT INTO reviews VALUES(?,?)', sha, id);
+      record(id, 'Plan', 'created', detail, now);
+      return key(id);
+    });
   }
   // Only surface a given legacy handoff request once, even across dashboard restarts.
   function importNote(source, actor, kind, title, detail) {
@@ -274,6 +365,7 @@ export function openQueue(dir = join(import.meta.dirname, 'data')) {
   }
   return {
     execute,
+    ensureReview,
     importNote,
     reports: () => query('SELECT * FROM reports ORDER BY actor,kind'),
     items: (actor = 'Owner') => transaction(() => list(actor), false),

@@ -1,10 +1,18 @@
-# Agent System v0.3.1
+# Agent System v0.4
 
 Local queue and owner dashboard for the three stlm worktrees. Uses Node 24, Git and built-in SQLite. No package install, API keys or subscription access needed.
 
 ## Start
 
-From this directory run `node server.mjs`, then open http://127.0.0.1:5390/. Keep the console running. Ctrl+C stops the web server. The CLI works even while the server is stopped. Run `node --test queue.test.mjs` to verify the queue.
+From this directory run `node server.mjs`, then open http://127.0.0.1:5390/. Keep the console running. Ctrl+C stops the web server. The CLI works even while the server is stopped. Run `node --test` for the queue and workflow tests.
+
+## What changed in v0.4
+
+- **Since your last visit** compares task events and the main game revision with your previous successful dashboard load in this browser. The first visit establishes a baseline. Reloading starts another visit. Use History for older events.
+- **Independent QA** creates a single local Codex ticket per observed game commit on main or build/walk. It checks the latest revision touching game paths, including worker and configuration files, and linked implementation commits. Intermediate commits made while offline may be covered by the latest review. Existing reviews are preserved. A pass records a human or agent report for that exact hash. The dashboard never starts the game.
+- **Delivery** distinguishes implemented work, submissions awaiting your decision, linked commits, main ancestry and independent checks. Inspect the evidence on a ticket, including closed items. The system never infers your permission. Review the proposed diff in chat and approve each commit explicitly. Approve merges separately. Only you push.
+- **Your inbox** separates decisions, submissions, feedback and photos. Earlier handoff imports may be flagged when a newer handoff replaces the text or a clean checkout contradicts an old approval request. Review these guesses. Archive individual imports without answering, then restore them from Archived if needed. No bulk dismissal. Legacy done items keep their original meaning.
+- **Backlog** ranks eligible work and flags dependencies and outdated handoff claims. A thin queue shows editable project-specific suggestions up to two ready or proposed assignments per role. Opening a draft does not assign it. Check current evidence and scope before submitting. Only automatic QA generates new work without a person selecting a draft.
 
 The default main checkout is the sibling stlm folder. Git locates build/walk and research/route. The existing http://127.0.0.1:5376/ dashboard still serves local previews and screenshot comparisons. Start that separately with `node tools/dashboard/server.mjs` from stlm if offline.
 
