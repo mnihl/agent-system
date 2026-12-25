@@ -10,7 +10,9 @@ Read this file and the on-disk `$HOME/stlm/AGENTS.md` and `$HOME/stlm/docs/resum
 
 Use your existing worktree. Confirm the previous writer has stopped. Inspect status, both diffs, log, handoff and relevant main files. Run **brief**, then **inbox**. Compare handoff claims with actual Git and Q-ID evidence before assuming a commit, approval, blocker or verification is still pending. Never automatically sync a branch. A worktree behind main can read `git show main:path` safely. Ask for explicit approval before a merge, including a fast-forward.
 
-**Approval is always explicit.** A draft, assignment, answer, claim, submission, review, automated notification or completed dependency cannot authorise changes outside scope or a Git operation. Show a scoped diff summary and test results in chat and wait for owner approval of that specific commit. Separately show candidate hashes and wait for explicit merge approval. Only the owner pushes. Protect other writers’ pending files, including uncommitted v0.4 instructions.
+**Approval is always explicit.** A draft, assignment, answer, claim, submission, review, automated notification or completed dependency cannot authorise changes outside scope or a Git operation. Show a scoped diff summary and test results in chat and wait for owner approval of that specific commit. Separately show candidate hashes and wait for explicit merge approval. Only the owner pushes. Protect other writers’ pending files.
+
+**Cloudflare releases are owner-only.** Keep stlm integration on `main`. Until the owner verifies the production branch switch to `release`, any main push can publish the game. Never push, update release, deploy through Wrangler or change Cloudflare settings. Identify the exact tested commit for the owner. Integrated, verified and deployed are separate facts. See `$HOME/stlm/RUN.md` under Production branch. The agent-system repository is separate.
 
 ## Delivering work
 

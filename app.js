@@ -214,15 +214,22 @@ function setup() {
   );
   for (const role of ['Claude', 'Gemini', 'Codex']) {
     const folder = { Claude: 'stlm-worktrees/claude', Gemini: 'stlm-worktrees/gemini', Codex: 'stlm' }[role];
+    const target = data.build?.review && data.build?.hash
+      ? 'At dashboard refresh the current game target was ' + data.build.review + ' at ' + data.build.hash + '. '
+      : '';
     const focus = {
       Claude:
-        'Check implementation requests against owner priorities. For Q-122, assess the smallest reversible streaming change first. Q-061 is a completed plan. Ask before expanding scope.',
+        'Lead implementation on build/walk. Compare recent game commits with the handoff, check the latest transit and district work for regressions and continue approved work. Use localhost and local references. Coordinate findings with Codex and Gemini.',
       Gemini:
-        'Compare research/route with current main. Reconcile Q-144 as a notice only. Check for remaining reference gaps in the new ridge, café and tram. Use committed main files without syncing.',
+        'Stay on research/route. Read the latest main files through Git without syncing. Reconcile old merge notices with actual Git history. Check the newest subway stops and districts against dated public references. Send Claude only new, actionable findings.',
       Codex:
-        'Independently verify the exact hash on the next QA ticket. Check changes since the last tested build, record evidence, and block on defects. Preserve pending instruction edits.',
+        target + 'Stay on main. Recheck brief and prioritise the latest game QA ticket. Verify its exact hash independently, including subway travel, new districts and changed controls where relevant. Report evidence and gaps. Block on defects. Never pass older tickets using a newer build. Give the owner the full tested hash and release recommendation.',
     }[role];
-    const prompt = `Use v0.4 as ${role} in $HOME/${folder}. Read $HOME/agent-system/AGENTS.md, $HOME/stlm/AGENTS.md and $HOME/stlm/docs/resume.md from disk. Check your handoff, Git status and diffs. Preserve local edits. In PowerShell run node "$HOME/agent-system/agent.mjs" ${role} brief and repeat with inbox. Respect current owner priorities. Check evidence before claiming in-scope work. ${focus} Use the queue for updates. Leave changes uncommitted. Ask for explicit approval per commit and separate approval per merge or sync. Never push or credit agents in commits.`;
+    const prompt = `Use v0.4 as ${role} in $HOME/${folder}. Read $HOME/agent-system/AGENTS.md, $HOME/stlm/AGENTS.md and $HOME/stlm/docs/resume.md from disk. Check your handoff, Git status and diffs. Preserve local edits. In PowerShell run node "$HOME/agent-system/agent.mjs" ${role} brief and repeat with inbox. Respect current owner priorities. Check evidence before claiming in-scope work.
+
+${focus}
+
+Use the queue for updates. Leave changes uncommitted. Ask for explicit approval per commit and separate approval per merge or sync. Never credit agents in commits. Main is for integration. Until the owner confirms Cloudflare uses release, any stlm main push can publish the game. Only the owner promotes a tested commit to release. Never push, deploy, update release or change Cloudflare settings.`;
     const row = el('div', 'row');
     row.append(
       el('strong', '', role),

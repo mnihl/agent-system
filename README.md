@@ -8,6 +8,8 @@ From this directory run `node server.mjs`, then open http://127.0.0.1:5390/. Kee
 
 ## What changed in v0.4
 
+The dashboard follows local stlm `main` for integration and QA. It does not read Cloudflare deployment status. Until the owner confirms the switch to `release`, treat any stlm main push as a production deployment. After the switch the owner advances `release` to an independently tested commit. See `$HOME/stlm/RUN.md` for setup and publishing. No change to the agent-system remote or working branches is needed.
+
 - **Since your last visit** compares task events and the main game revision with your previous successful dashboard load in this browser. The first visit establishes a baseline. Reloading starts another visit. Use History for older events.
 - **Independent QA** creates a single local Codex ticket per observed game commit on main or build/walk. It checks the latest revision touching game paths, including worker and configuration files, and linked implementation commits. Intermediate commits made while offline may be covered by the latest review. Existing reviews are preserved. A pass records a human or agent report for that exact hash. The dashboard never starts the game.
 - **Delivery** distinguishes implemented work, submissions awaiting your decision, linked commits, main ancestry and independent checks. Inspect the evidence on a ticket, including closed items. The system never infers your permission. Review the proposed diff in chat and approve each commit explicitly. Approve merges separately. Only you push.
