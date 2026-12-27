@@ -44,8 +44,8 @@ Use your actual role (Claude, Gemini or Codex) throughout. The following example
 $queue = "$HOME/agent-system/agent.mjs"
 node $queue Claude brief
 node $queue Claude inbox
-node $queue Claude list
-node $queue Claude show Q-001
+node $queue Claude list        # open items only; add --all for full history
+node $queue Claude show Q-001  # full untruncated record and history
 node $queue Claude read Q-001
 node $queue Claude next
 node $queue Claude claim Q-002

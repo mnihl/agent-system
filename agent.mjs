@@ -39,13 +39,14 @@ if (!actor || !action) {
       const sha = await resolveCommit(actor, ref, action === 'pass');
       result = q.execute(actor, { action, id, sha, note: words.join(' ') });
     } else if (action === 'list' || action === 'inbox') {
+      const showAll = action === 'list' && args.includes('--all');
+      const clip = (s) => (s && s.length > 220 ? `${s.slice(0, 217)}...` : s);
       result = q
         .items(actor)
-        .filter(
-          (t) =>
-            action === 'list' ||
-            t.unread ||
-            (t.assignee === actor && !['done', 'cancelled'].includes(t.state)),
+        .filter((t) =>
+          action === 'list'
+            ? showAll || !['done', 'cancelled'].includes(t.state)
+            : t.unread || (t.assignee === actor && !['done', 'cancelled'].includes(t.state)),
         )
         .map((t) => ({
           id: t.key,
@@ -59,8 +60,10 @@ if (!actor || !action) {
           commit: t.commit,
           waiting: t.waiting,
           unread: t.unread,
-          last: (t.lastUnread || t.history.at(-1)).note,
-          progress: t.history.findLast((e) => e.action === 'progress')?.note,
+          last: clip((t.lastUnread || t.history.at(-1)).note),
+          progress: ['done', 'cancelled'].includes(t.state)
+            ? undefined
+            : clip(t.history.findLast((e) => e.action === 'progress')?.note),
         }));
     } else if (action === 'quota') {
       result = q.execute(actor, { action, note: args.join(' ') });
