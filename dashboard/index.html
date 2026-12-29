@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Overview · Agent system</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/hub.css" />
+    <script defer src="/hub.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+          <rect width="36" height="36" rx="9" fill="#c4ef8c" />
+          <path d="M8 26h6V11h13M8 11h6m8 0v15h6" fill="none" stroke="#1b3832" stroke-width="3.6" /></svg
+        >Agent system
+      </div>
+      <nav id="nav" aria-label="Workspace"></nav>
+      <div class="label">Projects</div>
+      <nav id="projects" aria-label="Projects"></nav>
+      <div class="asideEnd">
+        <div id="connected" role="status">Connecting…</div>
+        <small>Local workspace · v0.5</small>
+      </div>
+    </aside>
+    <main>
+      <div class="bar">
+        <div>
+          <div class="label" id="day"></div>
+          <h1>Overview</h1>
+        </div>
+        <div class="actions">
+          <button id="setup">Agent setup</button><button id="add" class="primary">＋ Assign work</button>
+        </div>
+      </div>
+      <p id="subtitle"></p>
+      <div id="warning" role="alert"></div>
+      <div id="content"></div>
+      <footer>
+        All projects stay on this computer. Only you can approve a commit or merge. Only you push.
+      </footer>
+    </main>
+    <dialog id="modal">
+      <div class="bar">
+        <h2 id="heading"></h2>
+        <button id="close" aria-label="Close dialog">×</button>
+      </div>
+      <div id="body"></div>
+      <p id="error" role="alert"></p>
+    </dialog>
+  </body>
+</html>

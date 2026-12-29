@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>stlm · Coordination</title>
+    <title>Coordination</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/style.css" />
     <script defer src="/app.js"></script>
@@ -21,10 +21,11 @@
               fill="none"
             />
           </svg>
-          <strong>stlm</strong><span class="division">Agent system &nbsp; / &nbsp; 0.4</span>
+          <strong id="project">Workspace</strong
+          ><span class="division">Agent system &nbsp; / &nbsp; 0.5</span>
         </div>
         <nav class="row">
-          <a href="http://127.0.0.1:5376/" target="_blank" rel="noopener">Game dashboard ↗</a
+          <a id="projectLink" hidden target="_blank" rel="noopener"></a
           ><button id="guide">Agent setup</button>
         </nav>
       </div>
@@ -32,7 +33,7 @@
     <main class="wrap">
       <div class="bar title">
         <div>
-          <div class="eyebrow">Hammarby Sjöstad</div>
+          <div class="eyebrow">Local workspace</div>
           <h1>Project coordination</h1>
         </div>
         <button class="primary" id="new">＋ Assign work</button>
@@ -44,7 +45,10 @@
       <div id="conflicts"></div>
       <section id="digest" aria-label="Since your last visit"></section>
       <section id="agents" aria-label="Agent reports"></section>
-      <details id="backlog"><summary>Backlog and suggested assignments</summary><div id="planning"></div></details>
+      <details id="backlog">
+        <summary>Backlog and suggested assignments</summary>
+        <div id="planning"></div>
+      </details>
       <div class="bar toolbar">
         <nav id="tabs" aria-label="Views">
           <button data-tab="inbox">Your inbox <b></b></button
@@ -53,9 +57,6 @@
         <div class="row">
           <select id="who" aria-label="Filter by participant">
             <option value="">All participants</option>
-            <option>Claude</option>
-            <option>Gemini</option>
-            <option>Codex</option>
             <option>Owner</option></select
           ><label class="inline"><input id="closed" type="checkbox" /> Include closed</label>
         </div>
@@ -78,13 +79,7 @@
       <form id="ticket">
         <label>Title<input name="title" maxlength="160" placeholder="What should change?" required /></label>
         <div class="row">
-          <label
-            >Assign to<select name="assignee">
-              <option>Claude</option>
-              <option>Gemini</option>
-              <option>Codex</option>
-            </select></label
-          >
+          <label>Assign to<select name="assignee"></select></label>
           <label
             >Type<select name="kind">
               <option>Task</option>

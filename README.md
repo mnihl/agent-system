@@ -1,35 +1,77 @@
-# Agent System v0.4
+# Agent System v0.5
 
-Local queue and owner dashboard for the three stlm worktrees. Uses Node 24, Git and built-in SQLite. No package install, API keys or subscription access needed.
+Coordinate multiple projects and agent sessions on one computer. Requires Node 24 and Git. Uses built-in SQLite. No package install, API keys or subscription access needed.
 
 ## Start
 
-From this directory run `node server.mjs`, then open http://127.0.0.1:5390/. Keep the console running. Ctrl+C stops the web server. The CLI works even while the server is stopped. Run `node --test` for the queue and workflow tests.
+Run `node server.mjs` from this folder. Open the [workspace](http://127.0.0.1:5391/). A fresh installation starts empty. Leave the console running and press Ctrl+C to stop the dashboard. Queue commands work independently.
 
-## What changed in v0.4
+### Connect a project
 
-The dashboard follows local stlm `main` for integration and QA. It does not read Cloudflare deployment status. Until the owner confirms the switch to `release`, treat any stlm main push as a production deployment. After the switch the owner advances `release` to an independently tested commit. See `$HOME/stlm/RUN.md` for setup and publishing. No change to the agent-system remote or working branches is needed.
+Use an existing folder. Replace the sample path and ID with yours. Run one of these commands, depending on whether the project already has a profile.
 
-- **Since your last visit** compares task events and the main game revision with your previous successful dashboard load in this browser. The first visit establishes a baseline. Reloading starts another visit. Use History for older events.
-- **Independent QA** creates a single local Codex ticket per observed game commit on main or build/walk. It checks the latest revision touching game paths, including worker and configuration files, and linked implementation commits. Intermediate commits made while offline may be covered by the latest review. Existing reviews are preserved. A pass records a human or agent report for that exact hash. The dashboard never starts the game.
-- **Delivery** distinguishes implemented work, submissions awaiting your decision, linked commits, main ancestry and independent checks. Inspect the evidence on a ticket, including closed items. The system never infers your permission. Review the proposed diff in chat and approve each commit explicitly. Approve merges separately. Only you push.
-- **Your inbox** separates decisions, submissions, feedback and photos. Earlier handoff imports may be flagged when a newer handoff replaces the text or a clean checkout contradicts an old approval request. Review these guesses. Archive individual imports without answering, then restore them from Archived if needed. No bulk dismissal. Legacy done items keep their original meaning.
-- **Backlog** ranks eligible work and flags dependencies and outdated handoff claims. A thin queue shows editable project-specific suggestions up to two ready or proposed assignments per role. Opening a draft does not assign it. Check current evidence and scope before submitting. Only automatic QA generates new work without a person selecting a draft.
+~~~powershell
+# New profile
+node register.mjs "C:/Projects/example" --init example
+# Existing .agent-system/project.json
+node register.mjs "C:/Projects/another"
+~~~
 
-The default main checkout is the sibling stlm folder. Git locates build/walk and research/route. The existing http://127.0.0.1:5376/ dashboard still serves local previews and screenshot comparisons. Start that separately with `node tools/dashboard/server.mjs` from stlm if offline.
+1. Review the project's `.agent-system/project.json`. Set the integration branch, description, roles, scopes, optional guide, instructions and suggested tasks. The [starter profile](templates/project.json) gives one lead write access and one reviewer read-only access. Use lowercase IDs starting with a letter. Keep project IDs and role identities stable after creating tasks.
+2. Run `node work.mjs projects` and restart the dashboard after configuration changes. Git inspection needs an existing repository and branch. No worktrees, Git repositories, sessions or assignments are created automatically.
+3. Choose **Agent setup**, select the project and copy a prompt into a session. Before switching providers, stop the outgoing writer, check the handoff and preserve the role ID and worktree. One writer per folder.
+4. Assign a task, specify dependencies and check the inbox for questions or review requests. Read the [agent instructions](AGENTS.md) for claims, delivery and approval. Review the diff and checks in chat. Each commit needs explicit owner approval. Each merge or sync needs separate approval. Only the owner pushes or deploys.
 
-## Use
+~~~powershell
+node work.mjs example lead brief
+node work.mjs example lead inbox
+node work.mjs example lead next
+node work.mjs example review prompt
+~~~
 
-For upgrades, restart the dashboard once and refresh the browser. The existing database and task IDs are preserved. Copy the updated **Agent setup** prompt once per session, including previously connected sessions. An idle chat does not reload instructions automatically. The prompt reads the current game rules from main without a branch sync.
+Always include the project ID and role ID. Each queue has its own Q-number sequence. Dependencies stay in one project. Unknown IDs fail closed.
 
-Agent cards show queue activity and the time of the latest reported quota when available. **Report & commits** retains the Git recovery summary. Routine task progress appears in the queue, task history and History without sending inbox alerts. Replies and decisions remain visible until read. To check work outside a ticket, agents can post a temporary update that clears on their next claim. [Agent instructions](AGENTS.md) cover reporting, recovery and commit boundaries.
+## Local settings and data
 
-Select **Agent setup** to copy the three short introductions. Give each existing session its prompt once and repeat for fresh sessions. Agents must have local read access to this folder and write access to data/. Approval or a wider workspace may be required by the client. The setup prompts are manual and don't start anything.
+- The project owns its profile. Keep secrets and personal paths out of shared profiles. The coordination tool ignores its own local `.agent-system/` folder.
+- Only this installation's ignored `data/registry.json` maps project IDs to absolute folders, worktrees and optional local provider overrides. Use a local override when switching providers. The queue identity stays the role ID unless a profile explicitly preserves a historical `actor`.
+- Each project has a local `data/projects/<id>/queue.sqlite`. A pre-existing database can keep its original filename under `data/` using the local `filename` field. Never point two installations at the same live queue. Back up profiles, registry, baselines and databases. Use SQLite online backup while running, or stop the dashboard and all writers before copying the whole data folder. A Git clone contains no live queues.
+- The owner dashboard combines local data. Run one server on loopback only. Roles are workflow rules. Anyone with local filesystem access to the data can read it. Never forward the service. Only register trusted profiles.
 
-The initial entries from **Plan** are suggested follow-ups to existing work. They carry no new feature approval. Current owner instructions and the project board take precedence. Review them under **Work queue**. You can change priority, reply, or cancel with a reason. For a chain of tasks cancel the last dependent first. The shared queue handles assignments and replies. The game’s TASKS.md remains the record of reviewed integration.
+An example local registry entry with overrides follows. Add these fields to the existing entry after registering.
 
-Assign work once in the dashboard. Select any prerequisites before submitting. Read the queue to see the next eligible assignment, then open a row for its conversation, priority and blockers. Owner responses appear in the sender's CLI inbox. Completing a request lets dependent items become ready. A manually blocked task needs an explicit resume. Reply to an existing thread to clarify something. Answer and close an owner item to record your decision. Owner inbox items remain until answered or cancelled. Unread agent replies can be marked read. History shows the latest 100 events. Each item retains its entire thread.
+~~~json
+[
+  {
+    "id": "example",
+    "folder": "C:/Projects/example",
+    "agents": { "review": "Local reviewer" },
+    "worktrees": { "review": "C:/Projects/example-review" }
+  }
+]
+~~~
 
-The dashboard checks local git reports every 20 seconds and the queue every 10 seconds. Reports are checkpoint statements, never a live agent heartbeat or an authoritative quota counter. The queue imports committed owner requests once per exact text. A changed request may need manual reconciliation. Draft reports are visible but do not file requests. Replies persist even after the original text changes. A Git commit never completes an item automatically.
+## Optional independent checks
 
-Data lives in data/stlm.sqlite and its companion files, excluded from Git. Stop the service and CLI writers before copying the whole data folder for backup. No changes are made to game files. Treat this as a trusted single-user local tool. Roles are workflow labels, not authenticated user accounts. Only run one server and one worker per role. Do not forward or expose the service.
+When registering an existing multi-writer profile, append `--worktree lead "C:/Projects/example-lead"` for each writer outside the project root. For a registered project, add local `worktrees` mappings before enabling additional writers. Give each role a relative Markdown `handoff` path and a branch. Add a `watch` section to the project profile to inspect Git worktrees and create review tickets for observed changes. For example, with the starter roles and handoffs configured, use the following settings.
+
+~~~json
+{
+  "watch": {
+    "reviewer": "review",
+    "sources": ["lead"],
+    "implementers": ["lead"],
+    "paths": ["src", "package.json"],
+    "label": "Verify changes",
+    "ignored": ["README.md"]
+  }
+}
+~~~
+
+The observer checks the latest revision touching watched paths on each source branch and linked implementation commits. A first-run baseline keeps past review candidates and handoff requests as suggestions for manual import. Later changes can generate independent checks and committed Photo or Owner requests. Draft handoffs stay unfiled. Passing a review records evidence for that exact hash. Integration, verification and deployment are separate. A claim shows the last reported work and does not prove a session is still running.
+
+At most one local registration can set `legacy` to true for existing single-project sessions. Keep that project's original actor names and database binding. The original `agent.mjs <actor> <action>` commands then address only that project. Its [dedicated dashboard](http://127.0.0.1:5390/) shares the queue with the hub. If another service already holds that port, the hub leaves it running and skips duplicate observation. Optional registry fields `baseline` and `visitKey` preserve an existing observer baseline and browser visit marker.
+
+## Maintenance
+
+Run `node --test` for isolated tests. For manual dashboard testing use a separate checkout with disposable data and set both HUB_PORT and COORDINATION_PORT. Port changes alone do not isolate data. The queue engine is in `core/queue.mjs`, profile loading in `core/registry.mjs`, and Git inspection and reporting in `core/workspace.mjs`, `status.mjs` and `planning.mjs`.

@@ -233,11 +233,11 @@ article {
   color: #254639;
   background: #ceecb4;
 }
-.Claude {
+:nth-child(3n + 1) > * > .avatar {
   background: #f9ddc9;
   color: #823d21;
 }
-.Gemini {
+:nth-child(3n + 2) > * > .avatar {
   background: #e2e8ff;
   color: #324ca2;
 }

@@ -1,27 +1,35 @@
-import { openQueue, identify, roles, kinds } from './queue.mjs';
-import { inspect, resolveCommit } from './status.mjs';
-import { plan } from './planning.mjs';
+import { identify, kinds } from './core/queue.mjs';
+import { registered, connect } from './core/registry.mjs';
+import { peek, board, resolveEvidence } from './core/workspace.mjs';
+const project = registered();
+const roles = [...project.roles.map((r) => r.actor), 'Owner'];
 function match(s, group) {
   return group.find((x) => x.toLowerCase() === s?.toLowerCase());
 }
 const [name, action, ...args] = process.argv.slice(2);
-const actor = match(name, roles.slice(0, 3));
+const actor = match(name, roles.slice(0, -1));
 if (!actor || !action) {
   console.log(
-    'Use node agent.mjs Claude|Gemini|Codex brief|inbox|list|next|claim-next|show|create|claim|progress|quota|reply|block|resume|implement|submit|revise|link|pass|done|cancel|read. See AGENTS.md.',
+    'Use node agent.mjs <actor> brief|inbox|list|next|claim-next|show|create|claim|progress|quota|reply|block|resume|implement|submit|revise|link|pass|done|cancel|read. See AGENTS.md.',
   );
   process.exitCode = 1;
 } else {
-  const q = openQueue();
+  const q = connect(project);
   try {
     const [id, ...rest] = args;
     let result;
+    if (
+      !project.roles.find((r) => r.actor === actor).writer &&
+      ['implement', 'submit', 'link'].includes(action)
+    )
+      throw Error('Read-only role. Return findings to the writer.');
     if (action === 'brief') {
-      const snapshot = await inspect(q, false);
-      const { build, backlog, items } = plan(q.items(actor), snapshot);
+      const snapshot = await peek(project, q);
+      const { build, backlog, items } = board(project, q, snapshot, actor);
       const a = snapshot.agents.find((a) => a.name === actor);
       result = {
         main: snapshot.main,
+        instructions: project.instructions,
         build,
         branch: a.branch,
         head: a.head,
@@ -36,7 +44,12 @@ if (!actor || !action) {
       };
     } else if (action === 'link' || action === 'pass') {
       const [ref, ...words] = rest;
-      const sha = await resolveCommit(actor, ref, action === 'pass');
+      const sha = await resolveEvidence(
+        project,
+        project.roles.find((r) => r.actor === actor),
+        ref,
+        action === 'pass',
+      );
       result = q.execute(actor, { action, id, sha, note: words.join(' ') });
     } else if (action === 'list' || action === 'inbox') {
       const showAll = action === 'list' && args.includes('--all');

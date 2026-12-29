@@ -24,7 +24,7 @@ export function classify(t, agents, items) {
   if (t.kind === 'Idea') return 'Ideas';
   return 'Feedback';
 }
-export function plan(items, snapshot) {
+export function plan(items, snapshot, project) {
   const agents = snapshot.agents || [];
   const byKey = new Map(items.map((t) => [t.key, t]));
   const reviews = new Map(items.filter((t) => t.review).map((t) => [t.review, t]));
@@ -47,7 +47,7 @@ export function plan(items, snapshot) {
           stage,
           ref.slice(0, 8),
           ...(snapshot.main && !snapshot.offline
-            ? [integrated.has(ref) ? 'Integrated' : 'Outside main']
+            ? [integrated.has(ref) ? 'Integrated' : 'Outside ' + project.branch]
             : ['Git unknown']),
           ...(review
             ? [
@@ -71,8 +71,8 @@ export function plan(items, snapshot) {
         : [];
     return { ...t, group, evidence, released };
   });
-  const main = agents.find((a) => a.name === 'Codex');
-  const hash = main?.gameHash;
+  const main = agents.find((a) => a.branch === project.branch);
+  const hash = main?.buildHash;
   const coverage = reviews.get(hash);
   const backlog = agents.map((a) => {
     const mine = rows.filter((t) => t.assignee === a.name && open(t));
@@ -84,7 +84,10 @@ export function plan(items, snapshot) {
     const hints = [];
     if (a.behind)
       hints.push(
-        a.behind + ' commits behind main. Read current main before working. Sync requires approval.',
+        a.behind +
+          ' commits behind ' +
+          project.branch +
+          '. Read the current branch before working. Sync requires approval.',
       );
     for (const t of refs) hints.push(t.key + ' · ' + t.title + ' · ' + t.status);
     for (const t of mine) {
@@ -92,39 +95,10 @@ export function plan(items, snapshot) {
       if (t.released.length)
         hints.push(t.key + ' · ' + t.released.join(', ') + ' finished. Check whether to resume.');
     }
-    const suggestions = {
-      Claude: [
-        [
-          'Profile district transitions',
-          'Measure memory and frame times at district boundaries. Reuse existing streaming tests and report the worst transition before proposing any change.',
-        ],
-        [
-          'Check the new tram at both stops',
-          'Compare stopping positions and door clearance at Luma and Sickla kaj. Report a reproducible mismatch or the checked views.',
-        ],
-      ],
-      Gemini: [
-        [
-          'Audit the ridge and café references',
-          'Compare the latest ridge and café changes with dated public references. Record only new, actionable discrepancies and confidence.',
-        ],
-        [
-          'Audit the ferry and north shore',
-          'Compare the latest ferry and north shore geometry with existing sources. Flag remaining drift for Claude without repeating completed research.',
-        ],
-      ],
-      Codex: [
-        [
-          'Review remaining integration findings',
-          'Recheck the open findings in TASKS.md against the current main version. Separate resolved issues from reproducible defects.',
-        ],
-        [
-          'Compare performance across milestones',
-          'Use existing QA tooling to compare the latest reviewed game with its predecessor. Report regressions and reproduction steps.',
-        ],
-      ],
-    };
-    const drafts = (suggestions[a.name] || [])
+    const role = project.roles.find((r) => r.actor === a.name);
+    const drafts = (project.drafts || [])
+      .filter(([id]) => id === role?.id)
+      .map(([, title, detail]) => [title, detail])
       .filter(([title]) => !items.some((t) => t.title === title && t.assignee === a.name))
       .slice(0, Math.max(0, 2 - ordered.length))
       .map(([title, detail]) => ({ assignee: a.name, title, detail }));
@@ -136,7 +110,7 @@ export function plan(items, snapshot) {
     build: hash
       ? {
           hash,
-          title: main.gameTitle,
+          title: main.buildTitle,
           review: coverage?.key,
           status: coverage?.state === 'done' ? 'Verified' : coverage?.status || 'Unreviewed',
         }

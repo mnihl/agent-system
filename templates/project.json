@@ -1,0 +1,27 @@
+{
+  "id": "example",
+  "name": "Example",
+  "category": "General",
+  "branch": "main",
+  "description": "Project workspace",
+  "instructions": "Work only on owner-approved tasks. Keep local files private.",
+  "roles": [
+    {
+      "id": "lead",
+      "label": "Lead",
+      "agent": "Writer",
+      "branch": "main",
+      "writer": true,
+      "scope": "Implement approved changes and report checks."
+    },
+    {
+      "id": "review",
+      "label": "Review",
+      "agent": "Reviewer",
+      "branch": "main",
+      "writer": false,
+      "scope": "Check findings independently. Return feedback in the queue."
+    }
+  ],
+  "drafts": []
+}

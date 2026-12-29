@@ -42,6 +42,7 @@ async function refresh(force = false) {
     if (!r.ok) throw Error();
     const d = await r.json();
     if (n !== latest) return;
+    if (!visitKey) configure(d.profile);
     data = d;
     const sig = JSON.stringify([d.items, d.agents, d.reports, d.offline, d.build, d.main]);
     if (sig !== signature || force) {
@@ -78,8 +79,6 @@ async function post(cmd) {
 }
 function context(t) {
   if (t.history[0].action !== 'reported') return '';
-  if (/^Start Gemini\b/i.test(t.detail) && data.agents.some((a) => a.name === 'Gemini' && a.fields?.Task))
-    return 'Gemini already has an assignment. Check its report before starting another session.';
   return 'Imported from a Git handoff. Check the latest report before acting.';
 }
 function show(t) {
@@ -204,7 +203,7 @@ function form(draft) {
 }
 $('#new').onclick = form;
 function setup() {
-  dialog('Connect each agent · v0.4');
+  dialog('Connect each agent · v0.5');
   body.append(
     el(
       'p',
@@ -212,24 +211,7 @@ function setup() {
       'Open a fresh session in the same folder after the previous writer stops. Paste the matching prompt once. No branch sync required.',
     ),
   );
-  for (const role of ['Claude', 'Gemini', 'Codex']) {
-    const folder = { Claude: 'stlm-worktrees/claude', Gemini: 'stlm-worktrees/gemini', Codex: 'stlm' }[role];
-    const target = data.build?.review && data.build?.hash
-      ? 'At dashboard refresh the current game target was ' + data.build.review + ' at ' + data.build.hash + '. '
-      : '';
-    const focus = {
-      Claude:
-        'Lead implementation on build/walk. Compare recent game commits with the handoff, check the latest transit and district work for regressions and continue approved work. Use localhost and local references. Coordinate findings with Codex and Gemini.',
-      Gemini:
-        'Stay on research/route. Read the latest main files through Git without syncing. Reconcile old merge notices with actual Git history. Check the newest subway stops and districts against dated public references. Send Claude only new, actionable findings.',
-      Codex:
-        target + 'Stay on main. Recheck brief and prioritise the latest game QA ticket. Verify its exact hash independently, including subway travel, new districts and changed controls where relevant. Report evidence and gaps. Block on defects. Never pass older tickets using a newer build. Give the owner the full tested hash and release recommendation.',
-    }[role];
-    const prompt = `Use v0.4 as ${role} in $HOME/${folder}. Read $HOME/agent-system/AGENTS.md, $HOME/stlm/AGENTS.md and $HOME/stlm/docs/resume.md from disk. Check your handoff, Git status and diffs. Preserve local edits. In PowerShell run node "$HOME/agent-system/agent.mjs" ${role} brief and repeat with inbox. Respect current owner priorities. Check evidence before claiming in-scope work.
-
-${focus}
-
-Use the queue for updates. Leave changes uncommitted. Ask for explicit approval per commit and separate approval per merge or sync. Never credit agents in commits. Main is for integration. Until the owner confirms Cloudflare uses release, any stlm main push can publish the game. Only the owner promotes a tested commit to release. Never push, deploy, update release or change Cloudflare settings.`;
+  for (const { name: role, prompt } of data.profile.roles) {
     const row = el('div', 'row');
     row.append(
       el('strong', '', role),
@@ -304,12 +286,28 @@ function concise(value, limit) {
   const text = value.replaceAll('`', '').trim();
   return text.length <= limit ? text : text.slice(0, limit).replace(/\s+\S*$/, '') + '…';
 }
-const visitKey = 'stlm-v04-last-visit';
-let previous,
+let visitKey,
+  previous,
   started = false;
-try {
-  previous = JSON.parse(localStorage.getItem(visitKey));
-} catch {}
+function configure(profile) {
+  visitKey = profile.visitKey;
+  try {
+    previous = JSON.parse(localStorage.getItem(visitKey));
+  } catch {}
+  $('#project').textContent = profile.name;
+  document.title = profile.name + ' · Coordination';
+  if (/^http:\/\/127\.0\.0\.1:\d+\//.test(profile.link?.url)) {
+    const link = $('#projectLink');
+    link.href = profile.link.url;
+    link.textContent = profile.link.label + ' ↗';
+    link.hidden = false;
+  }
+  const assign = $('#create').content.querySelector('[name=assignee]');
+  for (const { name } of profile.roles) {
+    $('#who').add(new Option(name, name));
+    assign.add(new Option(name, name));
+  }
+}
 function summary() {
   const digest = $('#digest'),
     planning = $('#planning');
@@ -350,8 +348,9 @@ function summary() {
   const b = data.build;
   if (b) {
     tile(
-      (previous?.hash && previous.hash !== b.hash ? 'New on main · ' : 'Game on main · ') +
-        b.hash.slice(0, 8),
+      (previous?.hash && previous.hash !== b.hash
+        ? 'New on ' + data.profile.branch + ' · '
+        : 'Build on ' + data.profile.branch + ' · ') + b.hash.slice(0, 8),
       b.title,
     );
     const qa = data.items.find((t) => t.key === b.review);
@@ -417,7 +416,7 @@ function render() {
       title = el('div', 'bar'),
       name = el('div', 'row');
     agents.append(box);
-    name.append(el('span', 'avatar ' + a.name, a.name[0]), el('h2', '', a.name));
+    name.append(el('span', 'avatar', a.name[0]), el('h2', '', a.name));
     const f = a.fields || {};
     const tasks = data.items.filter((t) => t.assignee === a.name);
     const report = latestReport(a, tasks);
@@ -453,10 +452,10 @@ function render() {
           'div',
           'topic',
           a.behind
-            ? a.behind + ' commits behind main'
+            ? a.behind + ' commits behind ' + data.profile.branch
             : a.pending
-              ? a.pending + ' commits outside main'
-              : 'In sync with main',
+              ? a.pending + ' commits outside ' + data.profile.branch
+              : 'In sync with ' + data.profile.branch,
         ),
         el(
           'p',
@@ -504,7 +503,18 @@ function render() {
           dialog(a.name + ' · ' + a.branch);
           body.append(
             el('small', '', 'Git handoff · ' + when(a.time) + (a.draft ? ' · draft' : '')),
-            el('p', '', a.head?.slice(0, 8) + ' · ' + a.behind + ' behind main · ' + a.pending + ' ahead'),
+            el(
+              'p',
+              '',
+              a.head?.slice(0, 8) +
+                ' · ' +
+                a.behind +
+                ' behind ' +
+                data.profile.branch +
+                ' · ' +
+                a.pending +
+                ' ahead',
+            ),
           );
           if (a.stale)
             body.append(
